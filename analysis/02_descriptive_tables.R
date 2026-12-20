@@ -1,264 +1,29 @@
-# ============================================================
-# 02_descriptive_tables.R
-# Descriptive results and manuscript Tables 1-3
-# ============================================================
-
-if (!exists("table_dir")) source("analysis/00_setup.R")
-
-objects_path <- file.path(derived_dir, "analysis_objects.rds")
-if (!file.exists(objects_path)) source("analysis/01_prepare_data.R")
-
-obj <- readRDS(objects_path)
-analysis_all <- obj$analysis_all
-analysis_paired <- obj$analysis_paired
-
-presentation_level <- analysis_all |>
-  dplyr::distinct(presentation_id, .keep_all = TRUE) |>
-  dplyr::mutate(
-    risk_group = factor(
-      risk_colour,
-      levels = 1:3,
-      labels = unname(RISK_LABELS)
-    )
-  )
-
-# ----------------------------
-# Table 1: presentation characteristics by HSI risk group
-# ----------------------------
-
-make_table1_column <- function(dat) {
+# Descriptive tables and outcome-specific eligibility.
+presentation_level <- analysis_all %>% distinct(presentation_id, .keep_all = TRUE) %>% mutate(risk_group = factor(risk_colour, levels=1:3, labels=unname(RISK_LABELS)))
+stopifnot(nrow(presentation_level) == N_PRESENTATIONS_EXPECTED)
+make_table1 <- function(dat) {
   n <- nrow(dat)
-
-  c(
-    format_median_iqr(dat$age, 1),
-    format_median_iqr(dat$apd_us1, 1),
-    format_n_percent(dat$sfu_us1 == 1, n),
-    format_n_percent(dat$sfu_us1 == 2, n),
-    format_n_percent(dat$sfu_us1 == 3, n),
-    format_n_percent(dat$sfu_us1 == 4, n),
-    format_n_percent(dat$renal_scan == 1, n),
-    format_n_percent(dat$surgery == 1, n),
-    format_median_iqr(dat$prediction_number, 3)
-  )
+  sx <- if (anyNA(dat$sex_label)) c(NA_character_, NA_character_) else c(format_n_percent(dat$sex_label=="Female", n),format_n_percent(dat$sex_label=="Male", n))
+  c(as.character(n),format_median_iqr(dat$age,1),sx,format_median_iqr(dat$apd_us1,1),vapply(1:4,function(g) format_n_percent(dat$sfu_us1==g,n),character(1)),format_n_percent(dat$renal_scan==1,n),format_n_percent(dat$surgery==1,sum(!is.na(dat$surgery))),format_median_iqr(dat$prediction_number,3))
 }
-
-table1 <- tibble::tibble(
-  Characteristic = c(
-    "Age, months",
-    "APD on ultrasound, mm",
-    "SFU grade 1",
-    "SFU grade 2",
-    "SFU grade 3",
-    "SFU grade 4",
-    "Renal scan performed",
-    "Surgery during follow-up",
-    "Displayed HSI-predicted probability of surgery"
-  ),
-  Overall = make_table1_column(presentation_level),
-  `Green risk` = make_table1_column(
-    dplyr::filter(presentation_level, risk_group == "Green")
-  ),
-  `Yellow risk` = make_table1_column(
-    dplyr::filter(presentation_level, risk_group == "Yellow")
-  ),
-  `Red risk` = make_table1_column(
-    dplyr::filter(presentation_level, risk_group == "Red")
-  )
-)
-
-# ----------------------------
-# Overall change summary
-# ----------------------------
-
-overall_change_summary <- analysis_paired |>
-  dplyr::summarise(
-    complete_pairs = dplyr::n(),
-    changed_n = sum(changed),
-    changed_percent = 100 * mean(changed),
-    escalation_n = sum(change_direction == "Escalation"),
-    escalation_percent = 100 * mean(change_direction == "Escalation"),
-    deescalation_n = sum(change_direction == "De-escalation"),
-    deescalation_percent = 100 * mean(change_direction == "De-escalation"),
-    unchanged_n = sum(change_direction == "No change"),
-    unchanged_percent = 100 * mean(change_direction == "No change")
-  )
-
-change_rate_ci <- stats::binom.test(
-  x = sum(analysis_paired$changed),
-  n = nrow(analysis_paired)
-)$conf.int
-
-# ----------------------------
-# Table 2: 4 x 4 pre/post transition matrix
-# ----------------------------
-
-transition_counts <- table(
-  analysis_paired$initial_plan,
-  analysis_paired$post_plan
-)
-
-transition_row_percent <- 100 * prop.table(transition_counts, margin = 1)
-
-table2_long <- as.data.frame(transition_counts) |>
-  dplyr::rename(
-    `Initial management plan` = Var1,
-    `Post-HSI management plan` = Var2,
-    n = Freq
-  ) |>
-  dplyr::mutate(
-    `Initial management plan` = as.character(`Initial management plan`),
-    `Post-HSI management plan` = as.character(`Post-HSI management plan`)
-  ) |>
-  dplyr::group_by(`Initial management plan`) |>
-  dplyr::mutate(
-    row_total = sum(n),
-    row_percent = 100 * n / row_total,
-    `n (% of row)` = sprintf("%d (%.1f%%)", n, row_percent)
-  ) |>
-  dplyr::ungroup()
-
-table2 <- table2_long |>
-  dplyr::select(
-    `Initial management plan`,
-    `Post-HSI management plan`,
-    `n (% of row)`
-  ) |>
-  tidyr::pivot_wider(
-    names_from = `Post-HSI management plan`,
-    values_from = `n (% of row)`
-  )
-
-# ----------------------------
-# Stuart-Maxwell test
-# ----------------------------
-
-stuart_maxwell <- DescTools::StuartMaxwellTest(transition_counts)
-
-stuart_maxwell_result <- tibble::tibble(
-  statistic = unname(stuart_maxwell$statistic),
-  df = unname(stuart_maxwell$parameter),
-  p_value = unname(stuart_maxwell$p.value)
-)
-
-# ----------------------------
-# Overall recommendation distributions
-# ----------------------------
-
-overall_distribution <- analysis_paired |>
-  dplyr::select(initial_plan, post_plan) |>
-  tidyr::pivot_longer(
-    cols = c(initial_plan, post_plan),
-    names_to = "time",
-    values_to = "management_plan"
-  ) |>
-  dplyr::mutate(
-    time = dplyr::recode(
-      time,
-      initial_plan = "Pre-HSI",
-      post_plan = "Post-HSI"
-    )
-  ) |>
-  dplyr::count(time, management_plan, name = "n") |>
-  dplyr::group_by(time) |>
-  dplyr::mutate(percent = 100 * n / sum(n)) |>
-  dplyr::ungroup()
-
-# ----------------------------
-# Table 3: risk-stratified directional shifts
-# ----------------------------
-
-risk_direction <- analysis_paired |>
-  dplyr::group_by(risk_group) |>
-  dplyr::summarise(
-    n_pairs = dplyr::n(),
-    changed_n = sum(changed),
-    changed_percent = 100 * mean(changed),
-    escalation_n = sum(change_direction == "Escalation"),
-    escalation_percent = 100 * mean(change_direction == "Escalation"),
-    deescalation_n = sum(change_direction == "De-escalation"),
-    deescalation_percent = 100 * mean(change_direction == "De-escalation"),
-    unchanged_n = sum(change_direction == "No change"),
-    unchanged_percent = 100 * mean(change_direction == "No change"),
-    .groups = "drop"
-  )
-
-risk_distribution <- analysis_paired |>
-  dplyr::select(risk_group, initial_plan, post_plan) |>
-  tidyr::pivot_longer(
-    cols = c(initial_plan, post_plan),
-    names_to = "time",
-    values_to = "management_plan"
-  ) |>
-  dplyr::mutate(
-    time = dplyr::recode(
-      time,
-      initial_plan = "Pre-HSI",
-      post_plan = "Post-HSI"
-    )
-  ) |>
-  dplyr::count(risk_group, time, management_plan, name = "n") |>
-  dplyr::group_by(risk_group, time) |>
-  dplyr::mutate(percent = 100 * n / sum(n)) |>
-  dplyr::ungroup() |>
-  dplyr::select(risk_group, time, management_plan, percent) |>
-  tidyr::pivot_wider(
-    names_from = time,
-    values_from = percent
-  ) |>
-  dplyr::mutate(delta_pp = `Post-HSI` - `Pre-HSI`) |>
-  dplyr::select(risk_group, management_plan, delta_pp) |>
-  tidyr::pivot_wider(
-    names_from = management_plan,
-    values_from = delta_pp
-  )
-
-table3 <- risk_direction |>
-  dplyr::left_join(risk_distribution, by = "risk_group") |>
-  dplyr::transmute(
-    `HSI risk group` = risk_group,
-    `Complete pairs` = n_pairs,
-    `Any change, n (%)` = sprintf("%d (%.1f%%)", changed_n, changed_percent),
-    `Discharge Δ, pp` = sprintf("%+.1f", Discharge),
-    `Repeat US Δ, pp` = sprintf("%+.1f", `Repeat ultrasound`),
-    `Renogram Δ, pp` = sprintf("%+.1f", `Diuretic renogram`),
-    `Surgical referral Δ, pp` = sprintf("%+.1f", `Surgical referral`),
-    `Escalation, n (%)` = sprintf("%d (%.1f%%)", escalation_n, escalation_percent),
-    `De-escalation, n (%)` = sprintf("%d (%.1f%%)", deescalation_n, deescalation_percent)
-  )
-
-# ----------------------------
-# Export
-# ----------------------------
-
-openxlsx::write.xlsx(
-  list(
-    "Table 1" = table1,
-    "Table 2" = table2,
-    "Table 2 Long" = table2_long,
-    "Table 3" = table3,
-    "Overall Change Summary" = overall_change_summary,
-    "Overall Change 95CI" = data.frame(
-      lower_percent = 100 * change_rate_ci[1],
-      upper_percent = 100 * change_rate_ci[2]
-    ),
-    "Overall Distribution" = overall_distribution,
-    "Stuart-Maxwell" = stuart_maxwell_result
-  ),
-  file = file.path(table_dir, "descriptive_tables.xlsx"),
-  overwrite = TRUE
-)
-
-saveRDS(
-  list(
-    table1 = table1,
-    table2 = table2,
-    table3 = table3,
-    overall_change_summary = overall_change_summary,
-    overall_distribution = overall_distribution,
-    transition_counts = transition_counts,
-    stuart_maxwell_result = stuart_maxwell_result
-  ),
-  file = file.path(derived_dir, "descriptive_results.rds")
-)
-
-message("Descriptive tables exported.")
+if (anyNA(presentation_level$sex_label)) warning("Table 1 sex rows missing: provide verified local sex mapping before final verification.")
+table1 <- tibble(Characteristic=c("N","Age, months","Female","Male","APD, mm",paste("SFU",1:4),"Renal scan performed","Surgery during follow-up","Displayed HSI probability"),Overall=make_table1(presentation_level),Green=make_table1(filter(presentation_level,risk_group=="Green")),Yellow=make_table1(filter(presentation_level,risk_group=="Yellow")),Red=make_table1(filter(presentation_level,risk_group=="Red")))
+write_result(table1,"table1")
+write_result(presentation_level %>% group_by(risk_group) %>% summarise(N=n(),unique_probabilities=n_distinct(prediction_number),displayed_0689=sum(prediction_number==0.0689),minimum=min(prediction_number),maximum=max(prediction_number),.groups="drop"),"displayed_score_summary")
+mat <- table(factor(analysis_paired$pre_decision,levels=1:4,labels=unname(MANAGEMENT_LABELS)),factor(analysis_paired$post_decision,levels=1:4,labels=unname(MANAGEMENT_LABELS)))
+write_result(as.data.frame.matrix(mat) %>% rownames_to_column("Initial"),"table2_counts")
+write_result(as.data.frame.matrix(100*prop.table(mat,1)) %>% rownames_to_column("Initial"),"table2_row_percent")
+write_result(tibble(Recommendation=unname(MANAGEMENT_LABELS),Pre_n=as.integer(rowSums(mat)),Post_n=as.integer(colSums(mat)),Pre_percent=100*rowSums(mat)/sum(mat),Post_percent=100*colSums(mat)/sum(mat)),"table2_totals")
+sm <- DescTools::StuartMaxwellTest(mat)
+write_result(tibble(Statistic=unname(sm$statistic),DF=unname(sm$parameter),P=sm$p.value),"stuart_maxwell")
+write_result(analysis_paired %>% summarise(N=n(),Changed=sum(changed),Escalated=sum(decision_change>0),Deescalated=sum(decision_change<0),Unchanged=sum(decision_change==0)),"overall_revision")
+write_result(analysis_paired %>% filter(changed==1) %>% count(step_size) %>% mutate(Percent=100*n/sum(n)),"revision_magnitude")
+table3_corrected <- analysis_paired %>% group_by(risk_group) %>% summarise(N=n(),Changed=sum(changed),Escalated=sum(decision_change>0),Deescalated=sum(decision_change<0),Unchanged=sum(decision_change==0),Change_pct=100*Changed/N,Escalation_pct=100*Escalated/N,Deescalation_pct=100*Deescalated/N,Unchanged_pct=100*Unchanged/N,Discharge_delta=100*(mean(post_decision==1)-mean(pre_decision==1)),US_delta=100*(mean(post_decision==2)-mean(pre_decision==2)),Renogram_delta=100*(mean(post_decision==3)-mean(pre_decision==3)),Referral_delta=100*(mean(post_decision==4)-mean(pre_decision==4)),.groups="drop")
+write_result(table3_corrected,"table3")
+tableC_corrected <- analysis_paired %>% group_by(risk_group,pre_decision) %>% summarise(N=n(),Escalated=sum(post_decision>pre_decision),Deescalated=sum(post_decision<pre_decision),Unchanged=sum(post_decision==pre_decision),.groups="drop") %>% group_by(risk_group) %>% mutate(Percent=100*N/sum(N), Escalation_pct=ifelse(pre_decision<4,100*Escalated/N,NA_real_), Deescalation_pct=ifelse(pre_decision>1,100*Deescalated/N,NA_real_)) %>% ungroup()
+write_result(tableC_corrected,"tableC_initial")
+eligibility_corrected <- analysis_paired %>% group_by(risk_group) %>% summarise(Esc_eligible=sum(pre_decision<4),Esc_events=sum(post_decision>pre_decision),Esc_pct=100*Esc_events/Esc_eligible,Deesc_eligible=sum(pre_decision>1),Deesc_events=sum(post_decision<pre_decision),Deesc_pct=100*Deesc_events/Deesc_eligible,Surgery_eligible=sum(pre_decision %in% c(2,3)),Surgery_events=sum(pre_decision %in% c(2,3)&post_decision==4),Surgery_pct=100*Surgery_events/Surgery_eligible,Discharge_eligible=sum(pre_decision==2),Discharge_events=sum(pre_decision==2&post_decision==1),Discharge_pct=100*Discharge_events/Discharge_eligible,.groups="drop")
+write_result(eligibility_corrected,"tableC_eligible")
+transition_matrix_corrected <- analysis_paired %>% count(risk_group,pre_decision,post_decision,name="N") %>% complete(risk_group,pre_decision=1:4,post_decision=1:4,fill=list(N=0L)) %>% group_by(risk_group,pre_decision) %>% mutate(Denominator=sum(N),Percentage=100*N/Denominator,Value=sprintf("%d (%.1f%%)",N,Percentage)) %>% ungroup() %>% select(risk_group,pre_decision,Denominator,post_decision,Value) %>% pivot_wider(names_from=post_decision,values_from=Value,names_prefix="Post_")
+write_result(transition_matrix_corrected,"tableF")
+write_result(clinician_lookup %>% count(experience_group,specialty,name="Clinicians") %>% complete(experience_group,specialty,fill=list(Clinicians=0L)),"tableA")

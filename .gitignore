@@ -3,18 +3,47 @@
 .Ruserdata
 .Rproj.user/
 .DS_Store
-
-# Protected source data
+~$*
+# Never commit actual study inputs, keys, or individual-level derived objects.
 data/*
 !data/README.md
-
-# Generated analytic data and outputs
+!data/private_config.example.R
 derived/*
 !derived/.gitkeep
 output/tables/*
 !output/tables/.gitkeep
 output/figures/*
 !output/figures/.gitkeep
+*.rds
+*.RDS
+*.xlsx
+*.xls
+*.RData
+*.Rhistory
+private_config.R
+private_sex_lookup.csv
 
-# Temporary Office files
-~$*
+# Guard against accidental placement of local keys and CSV exports.
+*LOCAL_ONLY*
+*.csv
+!examples/synthetic_example.csv
+
+# Keep additional local inputs and generated reports out of Git.
+.Renviron
+.env
+*.rda
+*.Rda
+*.RDATA
+*.xlsm
+*.sav
+*.parquet
+*.feather
+*.tsv
+*.log
+*.zip
+*.docx
+*.pdf
+*.png
+*.tiff
+*.jpeg
+*.jpg

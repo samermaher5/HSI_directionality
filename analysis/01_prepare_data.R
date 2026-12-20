@@ -50,7 +50,7 @@ required_decision_cols <- c(
 required_patient_cols <- c(
   "patient_case_id",
   "prediction_number",
-  "colour_1_green_2_yellow_3_red"
+  "colour_1_green_2_yellow_3_red", "age", "apd_us1", "sfu_us1", "surgery", "renal_scan"
 )
 
 missing_decision_cols <- setdiff(required_decision_cols, names(decision_raw))
@@ -67,20 +67,20 @@ if (length(missing_patient_cols) > 0) {
 }
 
 # ----------------------------
-# Exclude case 267
+# Exclude reviews without displayed HSI output
 # ----------------------------
 
-# Case 267 is excluded because no HSI output was shown.
+# Apply the locally verified exclusion list.
 decision_cleaning <- decision_raw |>
   dplyr::filter(
     !is.na(patient_case_id),
-    patient_case_id != 267
+    !patient_case_id %in% excluded_case_ids
   )
 
 patient_cleaning <- patient_raw |>
   dplyr::filter(
     !is.na(patient_case_id),
-    patient_case_id != 267
+    !patient_case_id %in% excluded_case_ids
   )
 
 # ----------------------------
@@ -128,8 +128,7 @@ if (nrow(alignment_problems) > 0) {
 # Create stable presentation IDs
 # ----------------------------
 
-# Original case IDs 2900 and 2901 each occur more than once but represent
-# distinct case presentations. Preserve them using presentation-specific IDs.
+# Repeated original identifiers remain distinct presentations; match occurrence order.
 
 presentation_roster <- decision_ordered |>
   dplyr::group_by(presentation_order) |>
@@ -138,17 +137,9 @@ presentation_roster <- decision_ordered |>
     .groups = "drop"
   ) |>
   dplyr::group_by(patient_case_id) |>
-  dplyr::mutate(occurrence_within_case = dplyr::row_number()) |>
-  dplyr::ungroup() |>
-  dplyr::mutate(
-    presentation_id = dplyr::case_when(
-      patient_case_id == 2900 & occurrence_within_case == 1 ~ "2900_A",
-      patient_case_id == 2900 & occurrence_within_case == 2 ~ "2900_B",
-      patient_case_id == 2901 & occurrence_within_case == 1 ~ "2901_A",
-      patient_case_id == 2901 & occurrence_within_case == 2 ~ "2901_B",
-      TRUE ~ as.character(patient_case_id)
-    )
-  )
+  dplyr::mutate(occurrence_within_case = dplyr::row_number(),
+    presentation_id = if (dplyr::n() > 1L) paste0(patient_case_id, "_", LETTERS[occurrence_within_case]) else as.character(patient_case_id)) |>
+  dplyr::ungroup()
 
 decision_clean <- decision_ordered |>
   dplyr::left_join(
@@ -164,17 +155,9 @@ decision_clean <- decision_ordered |>
 patient_clean <- patient_cleaning |>
   dplyr::arrange(raw_patient_row) |>
   dplyr::group_by(patient_case_id) |>
-  dplyr::mutate(occurrence_within_case = dplyr::row_number()) |>
-  dplyr::ungroup() |>
-  dplyr::mutate(
-    presentation_id = dplyr::case_when(
-      patient_case_id == 2900 & occurrence_within_case == 1 ~ "2900_A",
-      patient_case_id == 2900 & occurrence_within_case == 2 ~ "2900_B",
-      patient_case_id == 2901 & occurrence_within_case == 1 ~ "2901_A",
-      patient_case_id == 2901 & occurrence_within_case == 2 ~ "2901_B",
-      TRUE ~ as.character(patient_case_id)
-    )
-  )
+  dplyr::mutate(occurrence_within_case = dplyr::row_number(),
+    presentation_id = if (dplyr::n() > 1L) paste0(patient_case_id, "_", LETTERS[occurrence_within_case]) else as.character(patient_case_id)) |>
+  dplyr::ungroup()
 
 patient_duplicates <- patient_clean |>
   dplyr::count(presentation_id) |>
@@ -210,6 +193,31 @@ if (nrow(decision_without_patient) > 0 || nrow(patient_without_decision) > 0) {
   stop("Decision and patient-variable sheets do not fully align.")
 }
 
+# Apply verified display corrections once, at the presentation level.
+# Maps are named vectors keyed by original case ID; each must match exactly one row.
+apply_verified <- function(values, ids, corrections) {
+  for (id in names(corrections)) {
+    ix <- which(as.character(ids) == id)
+    stopifnot(length(ix) == 1L)
+    values[ix] <- unname(corrections[id])
+  }
+  values
+}
+patient_clean$prediction_number <- apply_verified(as.numeric(patient_clean$prediction_number), patient_clean$patient_case_id, probability_corrections)
+patient_clean$colour_1_green_2_yellow_3_red <- apply_verified(as.integer(patient_clean$colour_1_green_2_yellow_3_red), patient_clean$patient_case_id, risk_corrections)
+# Optional local sex mapping: no sex variable/coding appears in the supplied R script.
+# Provide a confirmed column and codes in the private config, or a local presentation-keyed CSV.
+patient_clean$sex_label <- NA_character_
+if (exists("sex_column") && !is.null(sex_column)) {
+  stopifnot(sex_column %in% names(patient_clean), exists("sex_codes"))
+  patient_clean$sex_label <- unname(sex_codes[as.character(patient_clean[[sex_column]])])
+} else if (file.exists("data/private_sex_lookup.csv")) {
+  sx <- read.csv("data/private_sex_lookup.csv", colClasses = "character")
+  stopifnot(all(c("presentation_id", "sex_label") %in% names(sx)), !anyDuplicated(sx$presentation_id))
+  patient_clean$sex_label <- sx$sex_label[match(patient_clean$presentation_id, sx$presentation_id)]
+}
+stopifnot(all(is.na(patient_clean$sex_label) | patient_clean$sex_label %in% c("Female", "Male")))
+
 # ----------------------------
 # Join patient/model data
 # ----------------------------
@@ -228,10 +236,12 @@ patient_variables <- patient_clean |>
       "prediction_number",
       "risk_colour",
       "duplicate_id",
+      "sex_label",
       "age"
     ))
   )
 
+stopifnot(!anyNA(patient_variables$prediction_number), !anyNA(patient_variables$risk_colour))
 analysis_all <- decision_clean |>
   dplyr::left_join(
     patient_variables,
@@ -262,8 +272,8 @@ analysis_paired <- analysis_all |>
     !is.na(risk_colour)
   ) |>
   dplyr::mutate(
-    clinician_id = factor(clinician_id),
-    presentation_id = factor(presentation_id),
+    clinician_id = as.numeric(clinician_id),
+    presentation_id = as.character(presentation_id),
     pre_decision = as.integer(initial_decision),
     post_decision = as.integer(post_model_decision),
     initial_plan = factor(
@@ -295,6 +305,8 @@ analysis_paired <- analysis_all |>
     hsi_prob_10 = prediction_number / 0.10
   )
 
+stopifnot(all(analysis_paired$pre_decision %in% 1:4), all(analysis_paired$post_decision %in% 1:4),
+          all(analysis_paired$prediction_number >= 0 & analysis_paired$prediction_number <= 1), !anyNA(analysis_paired$risk_group))
 assert_equal(
   nrow(analysis_paired),
   N_PAIRED_ROWS_EXPECTED,
@@ -305,6 +317,7 @@ assert_equal(
 # Clinician lookup
 # ----------------------------
 
+stopifnot(all(c("clinician_id", "specialty_uro_1_neph_2", "designation") %in% names(clinician_raw)), !anyDuplicated(clinician_raw$clinician_id))
 clinician_lookup <- clinician_raw |>
   dplyr::mutate(
     clinician_id = factor(clinician_id),

@@ -1,210 +1,70 @@
-# HSI Directionality Analysis
+# HSI directionality analysis
 
-Analysis code for the manuscript:
+R code for **Shifts in clinician management decisions following exposure to an AI model validated to assess hydronephrosis severity: A simulated pre-deployment study**.
 
-**Shifts in Clinician Management Decisions Following Exposure to an AI Model Validated to Assess Hydronephrosis Severity: A Simulated Pre-Deployment Study**
+The study compared management recommendations before and after clinicians saw the Hydronephrosis Severity Index (HSI) output. The analysis used 6,733 complete pairs of recommendations from 23 clinicians reviewing 293 case presentations. The fourth recommendation was **surgical referral**. The HSI score estimates the probability of future surgery. The study had no control group and did not establish a benefit for patients.
 
-This repository contains the code used to prepare the analytic dataset, reproduce descriptive results, fit the mixed-effects models, generate the main dose-response figure, and perform exploratory subgroup and sensitivity analyses.
+## Run the public example
 
-## Study analysis structure
+From the repository root, use R with dplyr, tidyr, tibble and lme4 installed.
 
-The primary analysis evaluates how clinician management recommendations changed after exposure to the Hydronephrosis Severity Index (HSI).
-
-Management intensity is ordered as:
-
-1. Discharge
-2. Repeat ultrasound
-3. Diuretic renogram
-4. Surgical referral
-
-The primary directional outcomes are:
-
-- **Escalation:** post-HSI recommendation is higher intensity than the initial recommendation
-- **De-escalation:** post-HSI recommendation is lower intensity than the initial recommendation
-- **No change:** post-HSI recommendation equals the initial recommendation
-
-The HSI continuous predictor is analyzed as the **displayed HSI-predicted probability of future surgical intervention**, scaled per 10-percentage-point increase.
-
-## Data
-
-Patient-level and clinician-level source data are **not included in this repository**.
-
-Place the source workbook locally at:
-
-```text
-data/Silent Trial Data.xlsx
+```sh
+Rscript examples/example_analysis.R
 ```
 
-or set the environment variable:
+The example uses 1,728 fictional observations with identifiers beginning with `SYN_`. It prints a transition matrix, a two-way bootstrap revision estimate, a mixed-effects odds ratio, standardized probabilities and ten illustrative parametric bootstrap draws. It requires no private files. The small example can produce singular fits. The diagnostic flags are part of the demonstration. Its estimates and ten draws have no clinical interpretation.
 
-```bash
-export HSI_DATA_PATH="/absolute/path/to/Silent Trial Data.xlsx"
+## Run the study analysis on an authorized system
+
+The workbook, case mappings, fitted models and generated outputs are restricted. Keep them on approved systems. The fitted models contain individual observations and the Figure 2 data include presentation-level scores. The public example is the only row-level dataset distributed here.
+
+1. Start a fresh R session in the repository root. See [package versions](PACKAGE_VERSIONS.md) for the study environment and dependencies.
+2. Supply the authorized workbook at `data/Silent Trial Data.xlsx` or set `HSI_DATA_PATH`. See the [data dictionary](DATA_DICTIONARY.md) for sheet and column names.
+3. Copy `data/private_config.example.R` to `data/private_config.R` and fill the verified exclusion and two corrections from the source records. Alternatively, point `HSI_CONFIG_PATH` at the completed local configuration. Keep these mappings private.
+4. Use a verified sex variable and code mapping or the authorized `data/private_sex_lookup.csv` if available. Without a complete verified mapping, Table 1 sex rows remain missing and the check labels them **unverified**. The other analyses can proceed.
+5. Run the following command from the repository root.
+
+```sh
+Rscript run_all.R
 ```
 
-Expected workbook sheets:
+The launcher runs steps 00 through 09 in order and checks the results. The 3,000 parametric refits in step 05 can take considerable time. For a full run, leave `HSI_CATEGORICAL_CHECK_ONLY` unset. In an interactive diagnostic session, setting it to `1` before sourcing step 05 stops that script after the categorical models.
 
-- `Decision Making Data`
-- `Patient Variables`
-- `Demographic`
+## Resume a completed step 05 after an R restart
 
-The scripts contain explicit validation checks for the expected study structure:
-
-- 23 clinicians
-- 293 eligible case presentations per clinician after exclusion of case 267
-- 6,739 eligible clinician-presentation observations
-- 6,733 complete paired observations for management-transition analyses
-
-If these checks fail, the scripts stop rather than silently proceeding.
-
-## Repository layout
-
-```text
-analysis/
-  00_setup.R
-  01_prepare_data.R
-  02_descriptive_tables.R
-  03_mixed_models.R
-  04_figure2.R
-  05_subgroup_analysis.R
-  06_exploratory_review_order.R
-  07_ordinal_sensitivity.R
-
-extras/
-  optional_sankey.R
-
-data/
-  README.md
-
-derived/
-  # generated locally; not tracked
-
-output/
-  tables/
-  figures/
-  # generated locally; not tracked
-
-run_all.R
-```
-
-## Required R packages
-
-Core:
+Use a fresh R session in the original project folder. Use this route only if the input data, mappings and models are unchanged and both `derived/analysis_objects.rds` and `derived/final_model_objects.rds` come from the same completed analysis. Keep the corresponding CSV summaries in `output/tables/`.
 
 ```r
-install.packages(c(
-  "readxl",
-  "dplyr",
-  "tidyr",
-  "janitor",
-  "lme4",
-  "emmeans",
-  "broom.mixed",
-  "ggplot2",
-  "patchwork",
-  "openxlsx",
-  "DescTools",
-  "scales",
-  "tibble",
-  "here"
-))
+source("HSI_resume_after_05.R")
+source("analysis/06_figure2.R")
+source("analysis/07_subgroups.R")
+source("analysis/08_review_order.R")
+restore_any_revision()
+source("analysis/09_diagnostics.R")
+source("checks/check_reported_counts.R")
 ```
 
-Sensitivity / optional:
+The recovery script checks eligibility, model rows, bootstrap draw counts, Table 4 estimates and primary percentile intervals. It does not repeat the bootstraps. The separate `restore_any_revision()` call refits the single any-revision model omitted from the saved list. Skip this call during a normal full run.
 
-```r
-install.packages(c(
-  "ordinal",
-  "ggalluvial"
-))
-```
+## Outputs and checks
 
-`MASS` and `splines` are included with standard R installations.
+| File or folder | Purpose |
+|---|---|
+| `analysis/00_setup.R`, `01_prepare_data.R` | Packages, study configuration, presentation alignment and paired data |
+| `analysis/02_descriptive_tables.R` | Tables 1–3 and S1 Tables A, C and F, including management transitions |
+| `analysis/03_cluster_bootstrap.R` | Revision proportion, paired category shifts and global Wald test |
+| `analysis/04_model_helpers.R`, `05_models.R` | Mixed models, standardization, Tables 4–5 and S1 Table D |
+| `analysis/06_figure2.R` | Figure 2 and checks against the stored bootstrap estimates |
+| `analysis/07_subgroups.R` | Exploratory interactions and eligible counts for S1 Table B |
+| `analysis/08_review_order.R`, `09_diagnostics.R` | Review-order models and S1 Table E |
+| `checks/check_reported_counts.R` | Count checks and numerical comparisons at reported precision |
+| `output/tables/`, `output/figures/` | Local CSV tables and plots |
+| `derived/` | Restricted datasets, model objects and full-run session information |
 
-## Running the analysis
+When the analysis objects are in memory after step 09, `source("checks/check_reported_counts.R")` runs the comparisons without fitting models. Inspect the four `check_*_reported.csv` files and any warnings. A displayed lower limit of <0.01% is checked as an inequality. Rounding uses the original numbers directly. Differences between platforms, optimizers and package versions can affect the last reported digit.
 
-From the repository root:
+See [model specifications](MODEL_SPECIFICATIONS.md) for denominators, model formulas, uncertainty calculations and diagnostics. All 293 presentations are retained as presentation-level clusters. Repeated source identifiers do not establish that these are 293 distinct patients. Figure 1 and S1 Figures A and B are study illustrations. The case-screening flowchart draws on a separate institutional export outside this workflow.
 
-```r
-source("run_all.R")
-```
+## Version history
 
-This runs the core manuscript analyses:
-
-1. data preparation
-2. descriptive tables
-3. primary mixed-effects models
-4. Figure 2
-5. subgroup analyses
-
-Exploratory review-order and ordinal sensitivity analyses are intentionally not run by default. Run them separately if needed:
-
-```r
-source("analysis/06_exploratory_review_order.R")
-source("analysis/07_ordinal_sensitivity.R")
-```
-
-## Important analysis notes
-
-### Displayed green-risk probabilities
-
-The study interface displayed green-risk HSI values as `0.0689` when the underlying model probability was below `0.069`. Analyses using the continuous HSI value therefore use the **displayed probability**, consistent with the clinician-facing interface.
-
-### HSI risk thresholds
-
-Prespecified thresholds are:
-
-- Green: `< 0.069`
-- Yellow: `>= 0.069 and < 0.34`
-- Red: `>= 0.34`
-
-### Eligible populations for directional models
-
-To avoid impossible transitions:
-
-- escalation: initial recommendation < surgical referral
-- de-escalation: initial recommendation > discharge
-- transition to surgical referral: initial recommendation is repeat ultrasound or diuretic renogram
-- transition to discharge: initial recommendation is any non-discharge recommendation
-
-For transition to discharge, all observed discharge transitions arose from an initial recommendation of repeat ultrasound. The continuous discharge analysis is therefore reported as a univariable mixed-effects model; adding initial management recommendation produced separation and unstable model estimation. Categorical adjusted-probability models are limited to the primary directional outcomes (escalation and de-escalation).
-
-### Random effects
-
-Mixed-effects models include random intercepts for:
-
-- clinician
-- case presentation
-
-Adjusted models additionally include the initial management recommendation where applicable.
-
-### Subgroup analyses
-
-Specialty and experience analyses are exploratory.
-
-Experience-level models additionally adjust for clinician specialty because specialty and training level are not distributed evenly across the sample. Fully stratified specialty-by-experience analyses are not used because some cells are sparse or empty.
-
-### Review-order analysis
-
-The source workbook used for the analysis does not encode exact session boundaries. The exploratory script therefore uses seven approximately equal **review-order blocks** as a proxy for the seven study sessions. This is explicitly labeled as exploratory and should not be described as exact session assignment unless the true session mapping is substituted.
-
-## Reproducibility
-
-The scripts do not automatically install packages and do not use `file.choose()`. Input and output locations are project-relative.
-
-For a frozen package environment, initialize `renv` after confirming the analysis runs correctly:
-
-```r
-install.packages("renv")
-renv::init()
-renv::snapshot()
-```
-
-After reproducing the final manuscript outputs, save the R environment details with:
-
-```r
-writeLines(capture.output(sessionInfo()), "sessionInfo.txt")
-```
-
-## Code availability
-
-If this repository is made public for publication, cite the permanent archived release (for example, a Zenodo DOI) in the manuscript rather than relying only on a mutable GitHub branch.
+The [previous Zenodo archive](https://doi.org/10.5281/zenodo.22310793) corresponds to v1.0.1. The [changelog](CHANGELOG.md) describes the revised analyses. The repository contains the analysis code and synthetic example only. It does not redistribute the HSI neural network or its training data.

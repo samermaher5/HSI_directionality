@@ -10,14 +10,12 @@ required_packages <- c(
   "janitor",
   "lme4",
   "emmeans",
-  "broom.mixed",
   "ggplot2",
   "patchwork",
-  "openxlsx",
   "DescTools",
   "scales",
   "tibble",
-  "here"
+  "MASS"
 )
 
 missing_packages <- required_packages[
@@ -33,10 +31,21 @@ if (length(missing_packages) > 0) {
 }
 
 # Project-relative paths
-data_path <- Sys.getenv("HSI_DATA_PATH", unset = here::here("data", "Silent Trial Data.xlsx"))
-derived_dir <- here::here("derived")
-table_dir <- here::here("output", "tables")
-figure_dir <- here::here("output", "figures")
+library(dplyr)
+library(tidyr)
+library(lme4)
+library(emmeans)
+library(tibble)
+library(ggplot2)
+library(patchwork)
+# Match the supplied R session RNG, including its legacy sampling method.
+suppressWarnings(RNGkind("Mersenne-Twister", "Inversion", "Rounding"))
+
+# Run from the repository root.
+data_path <- Sys.getenv("HSI_DATA_PATH", unset = file.path("data", "Silent Trial Data.xlsx"))
+derived_dir <- file.path("derived")
+table_dir <- file.path("output", "tables")
+figure_dir <- file.path("output", "figures")
 
 dir.create(derived_dir, recursive = TRUE, showWarnings = FALSE)
 dir.create(table_dir, recursive = TRUE, showWarnings = FALSE)
@@ -59,6 +68,14 @@ N_PAIRED_ROWS_EXPECTED <- 6733L
 HSI_GREEN_CUTOFF <- 0.069
 HSI_RED_CUTOFF <- 0.34
 HSI_GREEN_DISPLAY <- 0.0689
+
+# The authorized local configuration is intentionally excluded from Git.
+config_path <- Sys.getenv("HSI_CONFIG_PATH", "data/private_config.R")
+if (!file.exists(config_path)) stop("Provide the authorized local configuration; see data/README.md.")
+source(config_path, local = TRUE)
+stopifnot(exists("excluded_case_ids"), exists("probability_corrections"), exists("risk_corrections"))
+
+write_result <- function(x, name) write.csv(x, file.path(table_dir, paste0(name, ".csv")), row.names = FALSE)
 
 MANAGEMENT_LABELS <- c(
   "1" = "Discharge",
